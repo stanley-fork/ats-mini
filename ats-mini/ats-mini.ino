@@ -126,17 +126,16 @@ void setup()
   pinMode(ENCODER_PIN_A, INPUT_PULLUP);
   pinMode(ENCODER_PIN_B, INPUT_PULLUP);
 
-  // Initially disable the audio amplifier until the SI4732 has been setup,
-  // if the target board exposes a separate amplifier enable pin.
-  if(PIN_AMP_EN >= 0)
-  {
-    pinMode(PIN_AMP_EN, OUTPUT);
-    digitalWrite(PIN_AMP_EN, LOW);
-  }
+  // Keep the amplifier off during radio initialization.
+  pinMode(PIN_AMP_EN, OUTPUT);
+  digitalWrite(PIN_AMP_EN, !AMP_ENABLE_LEVEL);
 
   // Firmware owns the mute pin so library power-up cannot release it
-  pinMode(AUDIO_MUTE, OUTPUT);
-  digitalWrite(AUDIO_MUTE, LOW); // Keep inactive until the hardware setting is loaded.
+  if(AUDIO_MUTE >= 0)
+  {
+    pinMode(AUDIO_MUTE, OUTPUT);
+    digitalWrite(AUDIO_MUTE, LOW); // Keep inactive until the hardware setting is loaded.
+  }
 
   // Enable SI4732 VDD
   pinMode(PIN_POWER_ON, OUTPUT);
@@ -231,7 +230,7 @@ void setup()
     while(digitalRead(ENCODER_PUSH_BUTTON)==LOW) delay(100);
   }
 
-  digitalWrite(AUDIO_MUTE, audioClamp ? HIGH : LOW);
+  if(AUDIO_MUTE >= 0) digitalWrite(AUDIO_MUTE, audioClamp ? HIGH : LOW);
 
   // Start a fresh countdown using the configured duration.
   offTimerRestart();
@@ -242,9 +241,8 @@ void setup()
   // If loading bands fails, save default bands
   if(!prefsLoad(SAVE_BANDS|SAVE_VERIFY)) prefsSave(SAVE_BANDS);
 
-  // Audio Amplifier Enable. G8PTN: Added
-  // After the SI4732 has been setup, enable the audio amplifier
-  if(PIN_AMP_EN >= 0) digitalWrite(PIN_AMP_EN, HIGH);
+  // Boards with a separate clamp pin can enable the amplifier before tuning.
+  if(AUDIO_MUTE >= 0) digitalWrite(PIN_AMP_EN, AMP_ENABLE_LEVEL);
 
   patchesInit();
 
@@ -268,6 +266,9 @@ void setup()
   // ICACHE_RAM_ATTR void rotaryEncoder(); see rotaryEncoder implementation below.
   attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_A), rotaryEncoder, CHANGE);
   attachInterrupt(digitalPinToInterrupt(ENCODER_PIN_B), rotaryEncoder, CHANGE);
+
+  receiverName = prefsReceiverName();
+  if(receiverName.isEmpty()) receiverName = RECEIVER_NAME;
 
   // Connect WiFi, if necessary
   netInit(wifiModeIdx);
@@ -532,41 +533,47 @@ void showFrequencySeek(uint16_t freq)
   drawScreen();
 }
 
+// Hardware station seek, independent of the menu's schedule-seek setting.
+bool seekStation(bool up)
+{
+  if(currentMode != FM && currentMode != AM) return false;
+  muteOn(MUTE_TEMP, true);
+  clearStationInfo();
+  rssi = snr = 0;
+
+  // Pending input cancels the seek and is consumed without executing its command.
+  seekStop = false;
+  if(!consumeAbortPending())
+  {
+    const uint32_t savedFrequency = currentFrequency;
+    rx.seekStationProgress(showFrequencySeek, consumeAbortPending, up ? 1 : 0);
+    const uint32_t target = freqToHz(rx.getCurrentFrequency(), currentMode);
+    // Cancellation can precede the final hardware frequency; confirm it before reporting.
+    currentFrequency = savedFrequency;
+    updateFrequency(target, true);
+  }
+
+  clearStationInfo();
+  identifyFrequency(currentFrequency);
+  muteOn(MUTE_TEMP, false);
+  return true;
+}
+
 //
 // Handle encoder rotation in seek mode
 //
 bool doSeek(int16_t enc, int16_t enca)
 {
-  // Silence seek audio using the configured hardware mute method.
-  muteOn(MUTE_TEMP, true, !audioClamp);
-  if(seekMode() == SEEK_DEFAULT)
-  {
-    if(isSSB())
-    {
-      updateFrequency(currentFrequency + (int64_t)enca * getCurrentStep()->step, true);
-    }
-    else
-    {
-      // Clear stale parameters
-      clearStationInfo();
-      rssi = snr = 0;
+  const bool scheduleSeek = seekMode() == SEEK_SCHEDULE;
+  if(!scheduleSeek && !isSSB()) return seekStation(enc > 0);
 
-      // Clear only the encoder latch. Pending remote input cancels the seek
-      // and is consumed without executing its command.
-      seekStop = false;
-      if(!consumeAbortPending())
-      {
-        uint32_t savedFrequency = currentFrequency;
-        rx.seekStationProgress(showFrequencySeek, consumeAbortPending, enc>0? 1 : 0);
-        uint32_t target = freqToHz(rx.getCurrentFrequency(), currentMode);
-        // Cancellation status can precede the final hardware frequency.
-        // Retune and confirm the reported position before accepting it.
-        currentFrequency = savedFrequency;
-        updateFrequency(target, true);
-      }
-    }
+  // Silence seek audio using the configured hardware mute method.
+  muteOn(MUTE_TEMP, true);
+  if(!scheduleSeek)
+  {
+    updateFrequency(currentFrequency + (int64_t)enca * getCurrentStep()->step, true);
   }
-  else if(seekMode() == SEEK_SCHEDULE && enc)
+  else if(enc)
   {
     uint8_t hour, minute;
     // Clock is valid because the above seekMode() call checks that
@@ -585,7 +592,7 @@ bool doSeek(int16_t enc, int16_t enca)
   // Check for named frequencies
   identifyFrequency(currentFrequency);
   // Will need a redraw
-  muteOn(MUTE_TEMP, false, !audioClamp);
+  muteOn(MUTE_TEMP, false);
   return(true);
 }
 

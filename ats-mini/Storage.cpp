@@ -13,6 +13,23 @@
 // Preferences saved here
 Preferences prefs;
 
+String prefsReceiverName()
+{
+  Preferences network;
+  char name[RECEIVER_NAME_MAX + 1] = {};
+  if(network.begin("network", true, STORAGE_PARTITION) && network.isKey("receivername"))
+    network.getString("receivername", name, sizeof(name));
+  return receiverNameValid(name)? String(name) : String();
+}
+
+bool prefsSaveReceiverName(const String &name)
+{
+  Preferences network;
+  if(!network.begin("network", false, STORAGE_PARTITION)) return false;
+  if(name.isEmpty()) return !network.isKey("receivername") || network.remove("receivername");
+  return network.putString("receivername", name) == name.length();
+}
+
 static uint32_t itIsTimeToSave = 0;       // Preferences to save, or 0 for none
 static bool savingPrefsFlag    = false;   // TRUE: Saving preferences
 static uint32_t storeTime      = millis();
@@ -204,6 +221,7 @@ void prefsSave(uint32_t items)
     prefs.putUChar("AmSoftMute",  AmSoftMuteIdx);  // AM soft mute
     prefs.putUChar("SsbSoftMute", SsbSoftMuteIdx); // SSB soft mute
     prefs.putUShort("Sleep",      currentSleep);   // Sleep delay
+    prefs.putFloat("BatteryFactor", batteryFactor);
     prefs.putUShort("OffTimer", offTimerMinutes);
     prefs.putUChar("Theme",       themeIdx);       // Color theme
     prefs.putUChar("RDSMode",     rdsModeIdx);     // RDS mode
@@ -224,7 +242,7 @@ void prefsSave(uint32_t items)
     prefs.putUChar("DSPPatchset", dspPatchesIdx);  // DSP patches
     prefs.putUChar("UILayout",    uiLayoutIdx);    // UI Layout
     prefs.putChar("WiFiPower", wifiPowerDbm.load());
-    prefs.putChar("BLEPower", blePowerDbm.load());
+    prefs.putChar("BLEPower", blePowerDbm);
     prefs.putUChar("BLEMode",     bleModeIdx);     // Bluetooth mode
     prefs.putUChar("USBMode",     usbModeIdx);     // USB mode
     prefs.putUChar("TCPMode",     tcpModeIdx);     // TCP mode
@@ -293,6 +311,8 @@ bool prefsLoad(uint32_t items)
     AmSoftMuteIdx  = prefs.getUChar("AmSoftMute", AmSoftMuteIdx);   // AM soft mute
     SsbSoftMuteIdx = prefs.getUChar("SsbSoftMute", SsbSoftMuteIdx); // SSB soft mute
     currentSleep   = prefs.getUShort("Sleep", currentSleep);    // Sleep delay
+    float factor = prefs.getFloat("BatteryFactor", DEFAULT_BATTERY_FACTOR);
+    batteryFactor = isfinite(factor) && factor > 0 ? factor : DEFAULT_BATTERY_FACTOR;
     offTimerMinutes = prefs.getUShort("OffTimer", 0);
     themeIdx       = prefs.getUChar("Theme", themeIdx);         // Color theme
     rdsModeIdx     = prefs.getUChar("RDSMode", rdsModeIdx);     // RDS mode
@@ -312,7 +332,7 @@ bool prefsLoad(uint32_t items)
     currentSquelch[AM]  = (squelch >> 24) & 0xff;
     FmRegionIdx    = prefs.getUChar("FmRegion", FmRegionIdx);   // FM region
     fmStereoIdx    = prefs.getUChar("FmStereo", fmStereoIdx);   // FM stereo mode
-    audioClamp     = prefs.getBool("AudioClamp", true);        // Hardware audio clamp present
+    audioClamp     = prefs.getBool("AudioClamp", AUDIO_MUTE >= 0);        // Hardware audio clamp present
     autoAntennaCapacitor = prefs.getBool("AutoAntCap", false);
     dspPatchesIdx  = prefs.getUChar("DSPPatchset", DSP_PATCHES_DEFAULT); // Uploaded patch set
     uiLayoutIdx    = prefs.getUChar("UILayout", uiLayoutIdx);   // UI Layout
