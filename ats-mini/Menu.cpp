@@ -12,6 +12,7 @@
 #include "Storage.h"
 
 #include <time.h>
+#include <WiFi.h>
 
 //
 // Bands Menu
@@ -1476,7 +1477,9 @@ static void clickSettings(int cmd, bool shortPress)
       break;
 
     case MENU_LOADEIBI:
+      WiFi.setSleep(false);
       eibiLoadSchedule();
+      WiFi.setSleep(true);
       break;
   }
 }
@@ -1580,7 +1583,7 @@ void selectBand(uint8_t idx, bool drawLoadingPatch)
   currentMode = bands[bandIdx].bandMode;
 
   // Load the selected DSP patch as needed
-  loadDSPPatch(getCurrentBandwidth()->idx, drawLoadingPatch);
+  if(!loadDSPPatch(getCurrentBandwidth()->idx, drawLoadingPatch)) return;
 
   // Switch radio to the selected band
   useBand(&bands[bandIdx]);
